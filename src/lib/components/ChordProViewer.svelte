@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Columns2, Play, Pause } from "@lucide/svelte";
+	import { onDestroy } from "svelte";
 
 	interface Props {
 		chordproText: string;
@@ -13,6 +14,123 @@
 	// Auto-scroll state
 	let isAutoScrolling = $state(false);
 	let scrollSpeed = $state(1); // 1 (slow) to 5 (fast)
+	let metronomeActive = $state(false);
+	let metronomeContext: AudioContext | undefined;
+	let metronomeTimer: number | undefined;
+	let metronomeGeneration = 0;
+	let nextClickTime = 0;
+	let beatInMeasure = 0;
+
+	function parseTempo(value: string): number | undefined {
+		const match = value.match(/\d+(?:[.,]\d+)?/);
+		if (!match) return undefined;
+
+		const tempo = Number(match[0].replace(",", "."));
+		return Number.isFinite(tempo) && tempo > 0 ? tempo : undefined;
+	}
+
+	function parseBeatsPerMeasure(value: string): number {
+		const match = value.match(/^(\d+)/);
+		const beats = match ? Number(match[1]) : 4;
+		return Number.isFinite(beats) && beats > 0 ? beats : 4;
+	}
+
+	function playMetronomeClick(time: number, accent: boolean) {
+		if (!metronomeContext) return;
+
+		const oscillator = metronomeContext.createOscillator();
+		const gain = metronomeContext.createGain();
+
+		oscillator.frequency.value = accent ? 1200 : 800;
+		gain.gain.setValueAtTime(accent ? 0.55 : 0.35, time);
+		gain.gain.exponentialRampToValueAtTime(0.001, time + 0.025);
+
+		oscillator.connect(gain);
+		gain.connect(metronomeContext.destination);
+		oscillator.start(time);
+		oscillator.stop(time + 0.03);
+	}
+
+	function stopMetronomeScheduler() {
+		metronomeGeneration += 1;
+		if (metronomeTimer !== undefined) {
+			window.clearInterval(metronomeTimer);
+			metronomeTimer = undefined;
+		}
+	}
+
+	async function startMetronomeScheduler() {
+		const tempo = parseTempo(parsedSong.tempo);
+		if (!tempo) {
+			metronomeActive = false;
+			return;
+		}
+
+		stopMetronomeScheduler();
+		const runGeneration = metronomeGeneration;
+		metronomeContext ??= new AudioContext();
+
+		try {
+			await metronomeContext.resume();
+		} catch {
+			metronomeActive = false;
+			return;
+		}
+
+		if (runGeneration !== metronomeGeneration || !metronomeActive) return;
+
+		const beatsPerMeasure = parseBeatsPerMeasure(parsedSong.time);
+		const secondsPerBeat = 60 / tempo;
+		beatInMeasure = 0;
+		nextClickTime = metronomeContext.currentTime + 0.05;
+
+		const schedule = () => {
+			if (
+				!metronomeContext ||
+				runGeneration !== metronomeGeneration ||
+				!metronomeActive
+			) {
+				return;
+			}
+
+			while (nextClickTime < metronomeContext.currentTime + 0.1) {
+				playMetronomeClick(nextClickTime, beatInMeasure === 0);
+				nextClickTime += secondsPerBeat;
+				beatInMeasure = (beatInMeasure + 1) % beatsPerMeasure;
+			}
+		};
+
+		schedule();
+		metronomeTimer = window.setInterval(schedule, 25);
+	}
+
+	function toggleMetronome() {
+		if (!parseTempo(parsedSong.tempo)) return;
+		metronomeActive = !metronomeActive;
+	}
+
+	$effect(() => {
+		const tempo = parsedSong.tempo;
+		const time = parsedSong.time;
+
+		if (metronomeActive) {
+			if (parseTempo(tempo)) {
+				void startMetronomeScheduler();
+			} else {
+				stopMetronomeScheduler();
+				metronomeActive = false;
+			}
+		} else {
+			stopMetronomeScheduler();
+		}
+
+		void time;
+	});
+
+	onDestroy(() => {
+		stopMetronomeScheduler();
+		void metronomeContext?.close();
+	});
 
 	function toggleAutoScroll() {
 		isAutoScrolling = !isAutoScrolling;
@@ -450,11 +568,19 @@
 				</div>
 			{/if}
 			{#if parsedSong.tempo}
-				<span
-					class="px-3 py-1.5 rounded-xl bg-orange-500/10 border border-orange-500/30 text-orange-300 font-mono text-xs font-semibold"
+				<button
+					type="button"
+					onclick={toggleMetronome}
+					aria-pressed={metronomeActive}
+					title={metronomeActive
+						? "Metronom ausschalten"
+						: "Metronom einschalten"}
+					class="px-3 py-1.5 rounded-xl font-mono text-xs font-semibold cursor-pointer transition-colors {metronomeActive
+						? 'bg-orange-500 text-slate-950 border border-orange-300'
+						: 'bg-orange-500/10 border border-orange-500/30 text-orange-300 hover:bg-orange-500/20'}"
 				>
-					♩ = {parsedSong.tempo} BPM
-				</span>
+					{metronomeActive ? "● " : ""}♩ = {parsedSong.tempo} BPM
+				</button>
 			{/if}
 			{#if parsedSong.time}
 				<span
