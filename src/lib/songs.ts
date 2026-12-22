@@ -38,7 +38,8 @@ export const activeTags: TagConfig[] = [
 	{ name: "Worship", value: true },
 	{ name: "Secular", value: false },
 	{ name: "Sail", value: false },
-	{ name: "Kids", value: false }
+	{ name: "Kids", value: false },
+	{ name: "Christmas", value: false }
 ];
 
 export function filterSongsByTags(allSongs: SongData[], tagConfigs: TagConfig[] = activeTags): SongData[] {
