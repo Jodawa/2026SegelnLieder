@@ -20,6 +20,8 @@
 	let metronomeGeneration = 0;
 	let nextClickTime = 0;
 	let beatInMeasure = 0;
+	let tempoOverride = $state<number | undefined>(undefined);
+	let lastParsedTempo = $state("");
 
 	function parseTempo(value: string): number | undefined {
 		const match = value.match(/\d+(?:[.,]\d+)?/);
@@ -60,7 +62,7 @@
 	}
 
 	async function startMetronomeScheduler() {
-		const tempo = parseTempo(parsedSong.tempo);
+		const tempo = tempoOverride ?? parseTempo(parsedSong.tempo);
 		if (!tempo) {
 			metronomeActive = false;
 			return;
@@ -105,27 +107,24 @@
 	}
 
 	function toggleMetronome() {
-		if (!parseTempo(parsedSong.tempo)) return;
+		if (!(tempoOverride ?? parseTempo(parsedSong.tempo))) return;
 		metronomeActive = !metronomeActive;
 	}
 
-	$effect(() => {
-		const tempo = parsedSong.tempo;
-		const time = parsedSong.time;
-
-		if (metronomeActive) {
-			if (parseTempo(tempo)) {
-				void startMetronomeScheduler();
-			} else {
-				stopMetronomeScheduler();
-				metronomeActive = false;
-			}
-		} else {
-			stopMetronomeScheduler();
+	function setTempo(value: number) {
+		if (Number.isFinite(value) && value > 0) {
+			tempoOverride = value;
 		}
+	}
 
-		void time;
-	});
+	function changeTempo(amount: number) {
+		const currentTempo = tempoOverride ?? parseTempo(parsedSong.tempo);
+		if (currentTempo) setTempo(currentTempo + amount);
+	}
+
+	function resetTempo() {
+		tempoOverride = parseTempo(parsedSong.tempo);
+	}
 
 	onDestroy(() => {
 		stopMetronomeScheduler();
@@ -394,6 +393,33 @@
 		});
 		return options;
 	});
+
+	$effect(() => {
+		const sourceTempo = parsedSong.tempo;
+		if (sourceTempo !== lastParsedTempo) {
+			lastParsedTempo = sourceTempo;
+			tempoOverride = parseTempo(sourceTempo);
+			metronomeActive = false;
+		}
+	});
+
+	$effect(() => {
+		const tempo = tempoOverride ?? parseTempo(parsedSong.tempo);
+		const time = parsedSong.time;
+
+		if (metronomeActive) {
+			if (tempo) {
+				void startMetronomeScheduler();
+			} else {
+				stopMetronomeScheduler();
+				metronomeActive = false;
+			}
+		} else {
+			stopMetronomeScheduler();
+		}
+
+		void time;
+	});
 </script>
 
 <div
@@ -568,19 +594,64 @@
 				</div>
 			{/if}
 			{#if parsedSong.tempo}
-				<button
-					type="button"
-					onclick={toggleMetronome}
-					aria-pressed={metronomeActive}
-					title={metronomeActive
-						? "Metronom ausschalten"
-						: "Metronom einschalten"}
-					class="px-3 py-1.5 rounded-xl font-mono text-xs font-semibold cursor-pointer transition-colors {metronomeActive
-						? 'bg-orange-500 text-slate-950 border border-orange-300'
-						: 'bg-orange-500/10 border border-orange-500/30 text-orange-300 hover:bg-orange-500/20'}"
+				<div
+					class="inline-flex items-center gap-1 rounded-xl border border-orange-500/30 bg-orange-500/10 p-1"
 				>
-					{metronomeActive ? "● " : ""}♩ = {parsedSong.tempo} BPM
-				</button>
+					<button
+						type="button"
+						onclick={toggleMetronome}
+						aria-pressed={metronomeActive}
+						title={metronomeActive
+							? "Metronom ausschalten"
+							: "Metronom einschalten"}
+						class="px-2 py-1 rounded-lg font-mono text-xs font-semibold cursor-pointer transition-colors {metronomeActive
+							? 'bg-orange-500 text-slate-950'
+							: 'text-orange-300 hover:bg-orange-500/20'}"
+					>
+						{metronomeActive ? "● " : ""}♩
+					</button>
+					<button
+						type="button"
+						onclick={() => changeTempo(-1)}
+						aria-label="Tempo um 1 BPM verringern"
+						class="w-6 h-6 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center justify-center cursor-pointer"
+					>
+						−
+					</button>
+					<input
+						type="number"
+						min="1"
+						value={tempoOverride ?? parseTempo(parsedSong.tempo) ?? ""}
+						oninput={(e) => {
+							const value = Number(e.currentTarget.value);
+							if (value > 0) setTempo(value);
+						}}
+						aria-label="Tempo in BPM"
+						title="Tempo in BPM"
+						class="w-14 rounded-lg border border-orange-500/30 bg-slate-900 px-1 py-1 text-center font-mono text-xs font-bold text-orange-300 outline-none focus:ring-1 focus:ring-orange-400"
+					/>
+					<span class="font-mono text-[10px] font-semibold text-orange-300"
+						>BPM</span
+					>
+					<button
+						type="button"
+						onclick={() => changeTempo(1)}
+						aria-label="Tempo um 1 BPM erhöhen"
+						class="w-6 h-6 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center justify-center cursor-pointer"
+					>
+						+
+					</button>
+					<button
+						type="button"
+						onclick={resetTempo}
+						disabled={tempoOverride === parseTempo(parsedSong.tempo)}
+						title={`Auf Originaltempo (${parseTempo(parsedSong.tempo) ?? parsedSong.tempo} BPM) zurücksetzen`}
+						aria-label="Tempo auf Originaltempo zurücksetzen"
+						class="px-2 h-6 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-orange-300 text-[10px] font-semibold flex items-center justify-center cursor-pointer"
+					>
+						Original
+					</button>
+				</div>
 			{/if}
 			{#if parsedSong.time}
 				<span
